@@ -241,6 +241,16 @@ jobs:
           if not tap([r"^Agree and continue$", r"^Agree$"], "agree", wait=30):
               fail("Agree button not found", "fail-agree.png")
           time.sleep(5)
+          # Intermediate screens before phone entry (notifications prompt etc.)
+          for _ in range(4):
+              c, v = find([r"Allow notifications", r"Know right away"])
+              if c:
+                  tap([r"^Continue$"], "notifications continue", wait=10)
+                  time.sleep(3)
+                  tap([r"Don.t allow", r"^Allow$"], "notification permission", wait=10)
+                  time.sleep(3)
+                  continue
+              break
           log_screen("phone entry")
 
           # Country selector: tap the country field, then search UAE
