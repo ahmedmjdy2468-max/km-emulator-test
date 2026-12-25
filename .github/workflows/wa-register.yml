@@ -188,6 +188,10 @@ jobs:
             WIPE=""
           else
             echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "system-images;android-34;google_apis;x86_64" --force
+            CFG="$ANDROID_AVD_HOME/test.avd/config.ini"
+            sed -i '/^hw.lcd.width=/d;/^hw.lcd.height=/d;/^hw.lcd.density=/d' "$CFG"
+            printf 'hw.lcd.width=1080\nhw.lcd.height=2400\nhw.lcd.density=420\n' >> "$CFG"
+            grep hw.lcd "$CFG"
             WIPE="-wipe-data"
           fi
           adb kill-server || true
@@ -274,7 +278,7 @@ jobs:
               time.sleep(3)
           # Tap country row (United States with dropdown arrow)
           for attempt in range(3):
-              tap_frac(0.5, 0.273, "country row")
+              tap_frac(0.86, 0.273, "country dropdown arrow")
               c, v = find([r"Search", rf"^{country_name}$", r"Afghanistan"])
               if c:
                   break
