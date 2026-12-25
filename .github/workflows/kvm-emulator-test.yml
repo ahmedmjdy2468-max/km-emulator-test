@@ -114,12 +114,24 @@ jobs:
           adb shell getprop ro.product.model
           adb exec-out screencap -p > screenshot.png || true
           tail -50 emulator.log || true
+      - name: Install and open WhatsApp
+        run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          curl -fL --retry 3 -o WhatsApp.apk "https://www.whatsapp.com/android/current/WhatsApp.apk"
+          ls -lh WhatsApp.apk
+          adb install -r WhatsApp.apk
+          adb shell monkey -p com.whatsapp -c android.intent.category.LAUNCHER 1 || adb shell am start -n com.whatsapp/.Main
+          sleep 20
+          adb exec-out screencap -p > whatsapp.png
+          ls -lh whatsapp.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: emulator-proof
           path: |
             screenshot.png
+            whatsapp.png
             emulator.log
           if-no-files-found: ignore
       - name: Keep emulator running
