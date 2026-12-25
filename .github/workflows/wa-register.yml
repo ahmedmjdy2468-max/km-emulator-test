@@ -251,6 +251,14 @@ jobs:
                   time.sleep(3)
                   continue
               break
+          # Android phone-number hint sheet may cover phone entry
+          for _ in range(3):
+              c, v = find([r"Choose a phone number"])
+              if c:
+                  tap([r"^Cancel$"], "dismiss number hint sheet", wait=10)
+                  time.sleep(3)
+                  continue
+              break
           log_screen("phone entry")
 
           # Country selector: tap the country field, then search UAE
