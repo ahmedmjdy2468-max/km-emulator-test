@@ -192,7 +192,7 @@ jobs:
           fi
           adb kill-server || true
           adb start-server
-          nohup emulator -avd test -prop gsm.operator.numeric=45201 -prop gsm.sim.operator.numeric=45201 -prop gsm.operator.iso-country=vn -prop gsm.sim.operator.iso-country=vn -no-window -no-audio -no-boot-anim -no-snapshot $WIPE -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 > emulator.log 2>&1 &
+          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot $WIPE -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 > emulator.log 2>&1 &
           echo $! > emu.pid
           timeout 300 adb wait-for-device
           B=""
