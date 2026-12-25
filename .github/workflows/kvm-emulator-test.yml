@@ -31,17 +31,61 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;google_apis;x86_64"
           echo no | avdmanager create avd -n test -k "system-images;android-34;google_apis;x86_64" --force
+          emulator -list-avds
+          emulator -accel-check
       - name: Boot emulator
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          nohup emulator -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
-          adb wait-for-device
+          emulator -accel-check
+          adb kill-server || true
+          adb start-server
+          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 -verbose > emulator.log 2>&1 &
+          EMU_PID=$!
+          echo "emulator pid=$EMU_PID"
+          timeout 300 adb wait-for-device &
+          WAIT_PID=$!
+          while kill -0 "$WAIT_PID" 2>/dev/null; do
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              echo "ERROR: emulator process exited before adb device appeared"
+              kill "$WAIT_PID" 2>/dev/null || true
+              ps aux | grep -i emulator | grep -v grep || true
+              adb devices || true
+              echo "===== emulator.log ====="
+              cat emulator.log || true
+              exit 1
+            fi
+            sleep 5
+          done
+          if ! wait "$WAIT_PID"; then
+            echo "ERROR: adb wait-for-device timed out after 300s"
+            ps aux | grep -i emulator | grep -v grep || true
+            adb devices || true
+            echo "===== emulator.log ====="
+            cat emulator.log || true
+            exit 1
+          fi
+          adb devices
+          B=""
           for i in $(seq 1 60); do
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              echo "ERROR: emulator process exited during boot"
+              echo "===== emulator.log ====="
+              cat emulator.log || true
+              exit 1
+            fi
             B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
             echo "boot_completed=$B"
             [ "$B" = "1" ] && break
             sleep 10
           done
+          if [ "$B" != "1" ]; then
+            echo "ERROR: emulator did not finish booting"
+            ps aux | grep -i emulator | grep -v grep || true
+            adb devices || true
+            echo "===== emulator.log ====="
+            cat emulator.log || true
+            exit 1
+          fi
           adb shell getprop ro.build.version.release
           adb shell getprop ro.product.model
           adb exec-out screencap -p > screenshot.png || true
