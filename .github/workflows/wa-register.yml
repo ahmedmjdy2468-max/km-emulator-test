@@ -224,11 +224,13 @@ jobs:
           from ui import *
 
           phone = os.environ.get("WA_PHONE", "").replace(" ", "")
-          m = re.fullmatch(r"\+971(\d{9})", phone)
+          COUNTRIES = {"971": "United Arab Emirates", "84": "Vietnam"}
+          m = re.fullmatch(r"\+(971|84)(\d{9})", phone)
           if not m:
-              print("ERROR: only +971 numbers (9 national digits) are supported by this workflow.")
+              print("ERROR: only +971 or +84 numbers (9 national digits) are supported.")
               sys.exit(1)
-          national = m.group(1)
+          country_name = COUNTRIES[m.group(1)]
+          national = m.group(2)
 
           log_screen("whatsapp first screen")
           shot("step1-welcome.png")
@@ -251,12 +253,12 @@ jobs:
           if c:
               sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
               time.sleep(2)
-              sh("adb", "shell", "input", "text", "United%20Arab%20Emirates")
+              sh("adb", "shell", "input", "text", country_name.replace(" ", "%20"))
               time.sleep(4)
-          if not tap([r"^United Arab Emirates$"], "select UAE", wait=20):
-              fail("United Arab Emirates not found in country list", "fail-uae.png")
+          if not tap([rf"^{country_name}$"], "select country", wait=20):
+              fail(f"{country_name} not found in country list", "fail-country-select.png")
           time.sleep(3)
-          log_screen("phone entry UAE selected")
+          log_screen("phone entry country selected")
 
           # Tap phone number field (hint or empty EditText) and type national number
           nodes = dump()
@@ -283,9 +285,19 @@ jobs:
           if not tap([r"^Yes$", r"^OK$", r"Continue"], "confirm number", wait=20):
               fail("Confirmation dialog button not found", "fail-confirm.png")
           time.sleep(8)
+          # SMS send error dialog (rate limit): fail clearly, do not retry
+          c, v = find([r"Couldn.t send SMS", r"try again in"])
+          if c:
+              tap([r"^OK$"], "dismiss SMS error", wait=5)
+              fail(f"WhatsApp SMS error: {clean(v)}", "fail-sms-error.png")
           log_screen("after confirm")
           shot("step2-after-confirm.png")
 
+          # Code entry screen may offer "Didn't receive code?" first
+          if tap([r"Didn.t receive code"], "didnt receive code", wait=15):
+              time.sleep(5)
+              log_screen("verification methods")
+              shot("step3-methods.png")
           # Missed-call auto verification screen -> Verify another way
           if tap([r"Verify another way"], "verify another way", wait=30):
               time.sleep(5)
