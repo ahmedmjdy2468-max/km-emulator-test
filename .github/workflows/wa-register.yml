@@ -1,0 +1,399 @@
+name: wa-register
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Stage to run"
+        required: true
+        type: choice
+        options:
+          - request-code
+          - enter-code
+      phone:
+        description: "Full international number, e.g. +9715xxxxxxxx (request-code only)"
+        required: false
+        type: string
+      code:
+        description: "6-digit verification code (enter-code only)"
+        required: false
+        type: string
+      previous_run_id:
+        description: "Run ID of the request-code run (enter-code only)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  register:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+      STAGE: ${{ inputs.stage }}
+      WA_PHONE: ${{ inputs.phone }}
+      WA_CODE: ${{ inputs.code }}
+      PREV_RUN_ID: ${{ inputs.previous_run_id }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Mask inputs
+        run: |
+          [ -n "$WA_PHONE" ] && echo "::add-mask::$WA_PHONE"
+          [ -n "$WA_CODE" ] && echo "::add-mask::$WA_CODE"
+          # also mask national part and spaced variants
+          NAT=$(echo "$WA_PHONE" | sed 's/^+\{0,1\}971//')
+          [ -n "$NAT" ] && echo "::add-mask::$NAT"
+          echo "Stage: $STAGE"
+
+      - name: Enable KVM
+        run: |
+          mkdir -p "$ANDROID_AVD_HOME" shots
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Install emulator and system image
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;google_apis;x86_64"
+
+      - name: Write UI helper
+        run: |
+          cat > ui.py <<'PYEOF'
+          import os, re, subprocess, sys, time
+          import xml.etree.ElementTree as ET
+
+          SECRETS = [s for s in [os.environ.get("WA_PHONE",""), os.environ.get("WA_CODE","")] if s]
+          nat = re.sub(r"^\+?971", "", os.environ.get("WA_PHONE",""))
+          if nat: SECRETS.append(nat)
+
+          def clean(t):
+              for s in SECRETS:
+                  t = t.replace(s, "***")
+              return t
+
+          def sh(*args, timeout=120):
+              return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+
+          def dump():
+              sh("adb", "shell", "uiautomator", "dump", "/sdcard/ui.xml")
+              r = sh("adb", "exec-out", "cat", "/sdcard/ui.xml")
+              try:
+                  root = ET.fromstring(r.stdout)
+              except Exception:
+                  return []
+              nodes = []
+              for n in root.iter("node"):
+                  nodes.append(n.attrib)
+              return nodes
+
+          def texts(nodes=None):
+              nodes = dump() if nodes is None else nodes
+              out = []
+              for a in nodes:
+                  for k in ("text", "content-desc"):
+                      v = (a.get(k) or "").strip()
+                      if v and v not in out:
+                          out.append(v)
+              return out
+
+          def log_screen(label):
+              ts = texts()
+              print(f"--- screen: {label} ---")
+              for t in ts:
+                  print("  |", clean(t))
+              return ts
+
+          def shot(name):
+              r = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True)
+              if r.returncode == 0 and r.stdout:
+                  with open(f"shots/{name}", "wb") as f:
+                      f.write(r.stdout)
+                  print("screenshot:", name)
+
+          def center(bounds):
+              m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds or "")
+              if not m: return None
+              x1, y1, x2, y2 = map(int, m.groups())
+              return (x1 + x2) // 2, (y1 + y2) // 2
+
+          def find(patterns, nodes=None, require_enabled=False):
+              """patterns: list of regexes tried in order against text/content-desc."""
+              nodes = dump() if nodes is None else nodes
+              for pat in patterns:
+                  rx = re.compile(pat, re.I)
+                  for a in nodes:
+                      if require_enabled and a.get("enabled") != "true":
+                          continue
+                      for k in ("text", "content-desc"):
+                          v = (a.get(k) or "").strip()
+                          if v and rx.search(v):
+                              c = center(a.get("bounds"))
+                              if c:
+                                  return c, v
+              return None, None
+
+          def tap(patterns, label, wait=30, require_enabled=False):
+              deadline = time.time() + wait
+              while True:
+                  c, v = find(patterns, require_enabled=require_enabled)
+                  if c:
+                      print(f"tap [{label}] -> {clean(v)!r} at {c}")
+                      sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
+                      time.sleep(3)
+                      return True
+                  if time.time() >= deadline:
+                      print(f"NOT FOUND [{label}] patterns={patterns}")
+                      log_screen(label + " (not found)")
+                      return False
+                  time.sleep(3)
+
+          def wait_text(patterns, label, wait=60):
+              deadline = time.time() + wait
+              while True:
+                  c, v = find(patterns)
+                  if c:
+                      print(f"seen [{label}]: {clean(v)!r}")
+                      return True
+                  if time.time() >= deadline:
+                      print(f"TIMEOUT waiting [{label}]")
+                      log_screen(label + " (timeout)")
+                      return False
+                  time.sleep(3)
+
+          def fail(msg, shotname):
+              print("ERROR:", msg)
+              log_screen("failure")
+              shot(shotname)
+              sys.exit(1)
+          PYEOF
+          echo "ui.py written"
+
+      - name: Boot emulator (fresh or restored)
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          if [ "$STAGE" = "enter-code" ]; then
+            test -n "$PREV_RUN_ID" || { echo "ERROR: previous_run_id required for enter-code"; exit 1; }
+            mkdir -p dl
+            gh run download "$PREV_RUN_ID" --repo "$GITHUB_REPOSITORY" --name wa-avd-snapshot --dir dl
+            ls -lh dl
+            mkdir -p "$ANDROID_AVD_HOME"
+            tar -xzf dl/avd-snapshot.tar.gz -C "$ANDROID_AVD_HOME"
+            ls -la "$ANDROID_AVD_HOME"
+            WIPE=""
+          else
+            echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "system-images;android-34;google_apis;x86_64" --force
+            WIPE="-wipe-data"
+          fi
+          adb kill-server || true
+          adb start-server
+          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot $WIPE -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 > emulator.log 2>&1 &
+          echo $! > emu.pid
+          timeout 300 adb wait-for-device
+          B=""
+          for i in $(seq 1 60); do
+            B=$(timeout 15 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+            echo "boot_completed=$B"
+            [ "$B" = "1" ] && break
+            sleep 10
+          done
+          [ "$B" = "1" ] || { echo "ERROR: boot did not complete"; tail -50 emulator.log; exit 1; }
+          echo "Emulator booted."
+
+      - name: Install and open WhatsApp (request-code)
+        if: env.STAGE == 'request-code'
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          curl -L --fail -o WhatsApp.apk https://www.whatsapp.com/android/current/WhatsApp.apk
+          adb install -r WhatsApp.apk
+          adb shell pm list packages | grep -x package:com.whatsapp
+          adb shell monkey -p com.whatsapp -c android.intent.category.LAUNCHER 1
+          sleep 20
+
+      - name: Request code by voice call
+        if: env.STAGE == 'request-code'
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          cat > request_code.py <<'PYEOF'
+          import os, re, time, sys
+          from ui import *
+
+          phone = os.environ.get("WA_PHONE", "").replace(" ", "")
+          m = re.fullmatch(r"\+971(\d{9})", phone)
+          if not m:
+              print("ERROR: only +971 numbers (9 national digits) are supported by this workflow.")
+              sys.exit(1)
+          national = m.group(1)
+
+          log_screen("whatsapp first screen")
+          shot("step1-welcome.png")
+
+          # Dismiss custom-ROM alert if present
+          tap([r"^OK$"], "custom ROM alert OK", wait=10)
+          # Agree and continue
+          if not tap([r"Agree and continue", r"^Agree$"], "agree", wait=30):
+              fail("Agree button not found", "fail-agree.png")
+          time.sleep(5)
+          log_screen("phone entry")
+
+          # Country selector: tap the country field, then search UAE
+          if not tap([r"United States", r"Choose a country", r"Select.*country"], "country selector", wait=20):
+              fail("Country selector not found", "fail-country.png")
+          time.sleep(3)
+          log_screen("country list")
+          # search box if present
+          c, v = find([r"Search"])
+          if c:
+              sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
+              time.sleep(2)
+              sh("adb", "shell", "input", "text", "United%20Arab%20Emirates")
+              time.sleep(4)
+          if not tap([r"^United Arab Emirates$"], "select UAE", wait=20):
+              fail("United Arab Emirates not found in country list", "fail-uae.png")
+          time.sleep(3)
+          log_screen("phone entry UAE selected")
+
+          # Tap phone number field (hint or empty EditText) and type national number
+          nodes = dump()
+          c, v = find([r"Phone number"], nodes)
+          if not c:
+              edits = [a for a in nodes if a.get("class", "").endswith("EditText")]
+              # last EditText is usually the national number field
+              if edits:
+                  c = center(edits[-1].get("bounds"))
+          if not c:
+              fail("Phone number field not found", "fail-field.png")
+          sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
+          time.sleep(2)
+          sh("adb", "shell", "input", "text", national)
+          time.sleep(2)
+          # NOTE: no screenshot here (number visible)
+
+          if not tap([r"^Next$"], "next", wait=15):
+              fail("Next button not found", "fail-next.png")
+          time.sleep(5)
+          log_screen("confirmation dialog")
+
+          # Confirm number dialog: Yes / OK (tap once)
+          if not tap([r"^Yes$", r"^OK$", r"Continue"], "confirm number", wait=20):
+              fail("Confirmation dialog button not found", "fail-confirm.png")
+          time.sleep(8)
+          log_screen("after confirm")
+          shot("step2-after-confirm.png")
+
+          # Missed-call auto verification screen -> Verify another way
+          if tap([r"Verify another way"], "verify another way", wait=30):
+              time.sleep(5)
+              log_screen("verification methods")
+              shot("step3-methods.png")
+
+          # Choose voice call. WhatsApp may first show SMS countdown with
+          # a disabled "Call me"; wait up to 120s for an enabled call option.
+          # Tap it exactly once.
+          deadline = time.time() + 120
+          tapped = False
+          while time.time() < deadline:
+              c, v = find([r"Call me", r"Receive code by call", r"Voice call", r"call"], require_enabled=True)
+              if c:
+                  print(f"tap [voice call] -> {clean(v)!r} at {c}")
+                  sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
+                  tapped = True
+                  break
+              time.sleep(5)
+          if not tapped:
+              fail("Voice call option never became available", "fail-call.png")
+          time.sleep(10)
+          log_screen("after requesting call")
+          shot("step4-code-entry.png")
+          print("RESULT: voice-call verification requested once. Watch the phone for the call.")
+          PYEOF
+          python3 request_code.py
+
+      - name: Enter verification code
+        if: env.STAGE == 'enter-code'
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          adb shell monkey -p com.whatsapp -c android.intent.category.LAUNCHER 1
+          sleep 15
+          cat > enter_code.py <<'PYEOF'
+          import os, re, time, sys
+          from ui import *
+
+          code = os.environ.get("WA_CODE", "").replace(" ", "").replace("-", "")
+          if not re.fullmatch(r"\d{6}", code):
+              print("ERROR: code must be exactly 6 digits.")
+              sys.exit(1)
+
+          log_screen("resumed whatsapp")
+          # If a method-choice screen is showing, do NOT request a new code.
+          c, v = find([r"Enter.*code", r"6-digit", r"verification code", r"Didn't receive"])
+          if not c:
+              # maybe tap first EditText anyway if present
+              nodes = dump()
+              edits = [a for a in nodes if a.get("class", "").endswith("EditText")]
+              if not edits:
+                  fail("Code entry screen not found; not requesting a new code", "fail-code-screen.png")
+              c = center(edits[0].get("bounds"))
+          else:
+              nodes = dump()
+              edits = [a for a in nodes if a.get("class", "").endswith("EditText")]
+              if edits:
+                  c = center(edits[0].get("bounds"))
+          sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
+          time.sleep(2)
+          sh("adb", "shell", "input", "text", code)
+          time.sleep(15)
+          ts = log_screen("after code entry")
+          shot("step5-after-code.png")
+          joined = " ".join(ts).lower()
+          if any(k in joined for k in ["profile info", "your name", "type your name", "chats", "welcome to whatsapp", "two-step", "create your profile"]):
+              print("RESULT: code accepted, registration progressed past verification.")
+          elif any(k in joined for k in ["incorrect", "wrong", "invalid", "expired", "try again"]):
+              print("RESULT: code appears rejected/expired per on-screen text.")
+              sys.exit(2)
+          else:
+              print("RESULT: unclear screen after code entry; check screenshot artifact.")
+          PYEOF
+          python3 enter_code.py
+
+      - name: Snapshot AVD
+        if: always()
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          adb emu kill || true
+          for i in $(seq 1 30); do
+            pgrep -f "emulator -avd test" >/dev/null || break
+            sleep 2
+          done
+          pkill -f "emulator -avd test" || true
+          sleep 3
+          if [ -d "$ANDROID_AVD_HOME/test.avd" ]; then
+            tar -czf avd-snapshot.tar.gz -C "$ANDROID_AVD_HOME" test.avd test.ini
+            ls -lh avd-snapshot.tar.gz
+          else
+            echo "No AVD to snapshot"
+          fi
+          tail -30 emulator.log > shots/emulator-log-tail.txt || true
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wa-screenshots
+          path: shots/
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Upload AVD snapshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wa-avd-snapshot
+          path: avd-snapshot.tar.gz
+          if-no-files-found: ignore
+          retention-days: 1
