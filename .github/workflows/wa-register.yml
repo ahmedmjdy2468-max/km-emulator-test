@@ -273,15 +273,9 @@ jobs:
               sh("adb", "shell", "input", "tap", str(x), str(y))
               time.sleep(3)
           # Country selector: original flow that worked for UAE in run #1
-          # Visual row position (node bounds are offset): tap arrow + row, swipe-tap
-          for fx, fy in [(0.86, 0.273), (0.5, 0.273), (0.86, 0.25)]:
-              x, y = int(W*fx), int(H*fy)
-              print("tap country visual", x, y)
-              sh("adb", "shell", "input", "swipe", str(x), str(y), str(x), str(y), "120")
-              time.sleep(4)
-              c, v = find([r"Search", r"Afghanistan"])
-              if c:
-                  break
+          if not tap([r"United States", r"Choose a country", r"Select.*country"], "country selector", wait=20):
+              fail("Country selector not found", "fail-country.png")
+          time.sleep(3)
           time.sleep(3)
           # Dismiss custom ROM alert if it reappeared, then keyboard navigation
           for _ in range(3):
