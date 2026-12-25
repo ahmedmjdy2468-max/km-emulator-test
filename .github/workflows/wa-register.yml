@@ -192,7 +192,7 @@ jobs:
           fi
           adb kill-server || true
           adb start-server
-          nohup emulator -avd test -prop persist.sys.locale=vi-VN -prop ro.product.locale=vi-VN -no-window -no-audio -no-boot-anim -no-snapshot $WIPE -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 > emulator.log 2>&1 &
+          nohup emulator -avd test -prop persist.sys.locale=en-VN -prop ro.product.locale=en-VN -no-window -no-audio -no-boot-anim -no-snapshot $WIPE -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 > emulator.log 2>&1 &
           echo $! > emu.pid
           timeout 300 adb wait-for-device
           B=""
@@ -264,6 +264,12 @@ jobs:
 
           # Screen size for proportional taps (uiautomator bounds may not match)
           r = sh("adb", "shell", "wm", "size")
+          sh("adb", "shell", "settings", "put", "system", "system_locales", "en-VN")
+          sh("adb", "shell", "setprop", "persist.sys.locale", "en-VN")
+          sh("adb", "shell", "am", "force-stop", "com.whatsapp")
+          time.sleep(2)
+          sh("adb", "shell", "monkey", "-p", "com.whatsapp", "-c", "android.intent.category.LAUNCHER", "1")
+          time.sleep(8)
           print("wm size:", r.stdout.strip())
           msize = re.search(r"(\d+)x(\d+)", r.stdout)
           W, H = (int(msize.group(1)), int(msize.group(2))) if msize else (1080, 2400)
