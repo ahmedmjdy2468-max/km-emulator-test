@@ -13,20 +13,27 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm || true
-          echo "vmx/svm count: $(grep -E -c 'vmx|svm' /proc/cpuinfo || true)"
+          ls -l /dev/kvm
+          grep -E -c 'vmx|svm' /proc/cpuinfo
           nproc; free -h; df -h /
-          sudo apt-get update -qq && sudo apt-get install -y -qq cpu-checker >/dev/null 2>&1 || true
-          kvm-ok || true
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+          if command -v kvm-ok >/dev/null 2>&1; then
+            kvm-ok
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq cpu-checker
+            kvm-ok
+          fi
       - name: Install emulator and system image
         run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          test -n "$ANDROID_HOME"
+          test -d "$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;google_apis;x86_64"
           echo no | avdmanager create avd -n test -k "system-images;android-34;google_apis;x86_64" --force
       - name: Boot emulator
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           nohup emulator -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on > emulator.log 2>&1 &
           adb wait-for-device
           for i in $(seq 1 60); do
