@@ -196,7 +196,7 @@ jobs:
           fi
           adb kill-server || true
           adb start-server
-          nohup emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot $WIPE -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 > emulator.log 2>&1 &
+          nohup emulator -avd test -prop gsm.operator.numeric=45201 -prop gsm.sim.operator.numeric=45201 -prop gsm.operator.iso-country=vn -prop gsm.sim.operator.iso-country=vn -no-window -no-audio -no-boot-anim -no-snapshot $WIPE -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 > emulator.log 2>&1 &
           echo $! > emu.pid
           timeout 300 adb wait-for-device
           B=""
@@ -282,6 +282,12 @@ jobs:
               t = (a.get("text") or a.get("content-desc") or "").strip()
               if t:
                   print("NODE", clean(t), a.get("class"), a.get("bounds"))
+          # Tap spinner (country selector) center first
+          for a in nodes:
+              if a.get("class","").endswith("Spinner"):
+                  c = center(a.get("bounds")); print("tap spinner", c)
+                  sh("adb", "shell", "input", "tap", str(c[0]), str(c[1])); time.sleep(4); break
+          log_screen("after spinner tap")
           c, v = find([r"Country code for"])
           if c:
               print("tap dial code field", c)
