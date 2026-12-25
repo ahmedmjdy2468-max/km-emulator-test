@@ -278,7 +278,7 @@ jobs:
               time.sleep(3)
           # Tap country row (United States with dropdown arrow)
           for attempt in range(3):
-              tap_frac(0.86, 0.273, "country dropdown arrow")
+              tap_frac(0.778, 0.239, "country dropdown arrow")
               c, v = find([r"Search", rf"^{country_name}$", r"Afghanistan"])
               if c:
                   break
