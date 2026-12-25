@@ -238,7 +238,7 @@ jobs:
           # Dismiss custom-ROM alert if present
           tap([r"^OK$"], "custom ROM alert OK", wait=10)
           # Agree and continue
-          if not tap([r"Agree and continue", r"^Agree$"], "agree", wait=30):
+          if not tap([r"^Agree and continue$", r"^Agree$"], "agree", wait=30):
               fail("Agree button not found", "fail-agree.png")
           time.sleep(5)
           log_screen("phone entry")
