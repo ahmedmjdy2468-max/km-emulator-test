@@ -229,7 +229,8 @@ jobs:
           if not m:
               print("ERROR: only +971 or +84 numbers (9 national digits) are supported.")
               sys.exit(1)
-          country_name = COUNTRIES[m.group(1)]
+          country_code = m.group(1)
+          country_name = COUNTRIES[country_code]
           national = m.group(2)
 
           log_screen("whatsapp first screen")
@@ -261,20 +262,36 @@ jobs:
               break
           log_screen("phone entry")
 
-          # Country selector: tap the country field, then search UAE
-          if not tap([r"United States", r"Choose a country", r"Select.*country"], "country selector", wait=20):
-              fail("Country selector not found", "fail-country.png")
-          time.sleep(3)
-          log_screen("country list")
-          # search box if present
-          c, v = find([r"Search"])
-          if c:
+          # Set country by editing the dial-code field directly (+1 -> code)
+          nodes = dump()
+          edits = [a for a in nodes if a.get("class", "").endswith("EditText")]
+          if len(edits) >= 2:
+              c = center(edits[0].get("bounds"))
               sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
               time.sleep(2)
-              sh("adb", "shell", "input", "text", country_name.replace(" ", "%20"))
-              time.sleep(4)
-          if not tap([rf"^{country_name}$"], "select country", wait=20):
-              fail(f"{country_name} not found in country list", "fail-country-select.png")
+              sh("adb", "shell", "input", "keyevent", "KEYCODE_MOVE_END")
+              for _ in range(4):
+                  sh("adb", "shell", "input", "keyevent", "KEYCODE_DEL")
+              sh("adb", "shell", "input", "text", country_code)
+              time.sleep(3)
+          log_screen("after dial code edit")
+          c, v = find([rf"^{country_name}$"])
+          if not c:
+              # Fallback: country selector list with retries
+              for attempt in range(3):
+                  if tap([r"United States", r"Choose a country", r"Select.*country"], "country selector", wait=10):
+                      time.sleep(4)
+                      c2, v2 = find([r"Search"])
+                      if c2:
+                          sh("adb", "shell", "input", "tap", str(c2[0]), str(c2[1]))
+                          time.sleep(2)
+                          sh("adb", "shell", "input", "text", country_name.replace(" ", "%20"))
+                          time.sleep(4)
+                      if tap([rf"^{country_name}$"], "select country", wait=10):
+                          break
+                  time.sleep(2)
+              else:
+                  fail(f"{country_name} not found in country list", "fail-country-select.png")
           time.sleep(3)
           log_screen("phone entry country selected")
 
