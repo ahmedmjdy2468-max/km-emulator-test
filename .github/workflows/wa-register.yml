@@ -276,32 +276,33 @@ jobs:
               print(f"tap_frac [{label}] -> {x},{y} of {W}x{H}")
               sh("adb", "shell", "input", "tap", str(x), str(y))
               time.sleep(3)
-          # Dump nodes for diagnosis and tap clickable candidates on country row
+          # Edit dial code field directly with keyevents (+1 -> country code)
           nodes = dump()
           for a in nodes:
               t = (a.get("text") or a.get("content-desc") or "").strip()
-              if t or a.get("clickable") == "true":
-                  print("NODE", clean(t), a.get("class"), "clickable=" + str(a.get("clickable")), a.get("bounds"))
-          candidates = []
-          for a in nodes:
-              c = center(a.get("bounds"))
-              if c and a.get("clickable") == "true" and H * 0.18 < c[1] < H * 0.32:
-                  candidates.append(c)
-          print("country row clickable candidates:", candidates)
-          opened = False
-          for c in candidates + [(int(W*0.5), int(H*0.239)), (int(W*0.778), int(H*0.239))]:
-              print("tap candidate", c)
+              if t:
+                  print("NODE", clean(t), a.get("class"), a.get("bounds"))
+          c, v = find([r"Country code for"])
+          if c:
+              print("tap dial code field", c)
               sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
-              time.sleep(4)
-              cc, vv = find([r"Search", r"Afghanistan", r"Choose a country"])
-              if cc:
-                  opened = True
-                  break
-          if not opened:
-              # keyboard navigation fallback
-              for key in ["KEYCODE_TAB", "KEYCODE_TAB", "KEYCODE_ENTER"]:
-                  sh("adb", "shell", "input", "keyevent", key)
-                  time.sleep(2)
+              time.sleep(3)
+              sh("adb", "shell", "input", "keyevent", "KEYCODE_MOVE_END")
+              for _ in range(3):
+                  sh("adb", "shell", "input", "keyevent", "KEYCODE_DEL")
+                  time.sleep(1)
+              for d in country_code:
+                  sh("adb", "shell", "input", "keyevent", f"KEYCODE_{d}")
+                  time.sleep(1)
+              time.sleep(3)
+          log_screen("after dial code keyevents")
+          c, v = find([rf"^{country_name}$"])
+          if not c:
+              # long-press country row
+              c2, v2 = find([r"^United States$"])
+              if c2:
+                  sh("adb", "shell", "input", "swipe", str(c2[0]), str(c2[1]), str(c2[0]), str(c2[1]), "300")
+                  time.sleep(4)
           log_screen("country list")
           c, v = find([r"Search"])
           if c:
