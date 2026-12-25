@@ -302,7 +302,7 @@ jobs:
               for key in ["KEYCODE_TAB", "KEYCODE_TAB", "KEYCODE_ENTER"]:
                   sh("adb", "shell", "input", "keyevent", key)
                   time.sleep(2)
-                    log_screen("country list")
+          log_screen("country list")
           c, v = find([r"Search"])
           if c:
               tap_frac(0.5, 0.08, "country search box")
