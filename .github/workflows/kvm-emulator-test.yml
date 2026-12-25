@@ -7,9 +7,13 @@ jobs:
   emulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    env:
+      ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - name: Enable KVM
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
@@ -24,18 +28,38 @@ jobs:
           fi
       - name: Install emulator and system image
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
           test -n "$ANDROID_HOME"
           test -d "$ANDROID_HOME"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;google_apis;x86_64"
-          echo no | avdmanager create avd -n test -k "system-images;android-34;google_apis;x86_64" --force
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;google_apis;x86_64"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "system-images;android-34;google_apis;x86_64" --force
+          ls -la "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_AVD_HOME/test.ini"
           emulator -list-avds
+          if ! emulator -list-avds | grep -qx "test"; then
+            echo "ERROR: AVD 'test' not found in $ANDROID_AVD_HOME"
+            ls -la "$ANDROID_AVD_HOME" || true
+            exit 1
+          fi
           emulator -accel-check
       - name: Boot emulator
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
+          ls -la "$ANDROID_AVD_HOME"
+          test -f "$ANDROID_AVD_HOME/test.ini"
+          emulator -list-avds
+          if ! emulator -list-avds | grep -qx "test"; then
+            echo "ERROR: AVD 'test' not found in $ANDROID_AVD_HOME; refusing to boot"
+            ls -la "$ANDROID_AVD_HOME" || true
+            exit 1
+          fi
           emulator -accel-check
           adb kill-server || true
           adb start-server
@@ -100,6 +124,7 @@ jobs:
           if-no-files-found: ignore
       - name: Keep emulator running
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           adb devices
           echo "Keeping emulator running until near the 300-minute job timeout..."
