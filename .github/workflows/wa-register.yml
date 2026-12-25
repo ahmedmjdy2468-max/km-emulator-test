@@ -276,54 +276,21 @@ jobs:
               print(f"tap_frac [{label}] -> {x},{y} of {W}x{H}")
               sh("adb", "shell", "input", "tap", str(x), str(y))
               time.sleep(3)
-          # Edit dial code field directly with keyevents (+1 -> country code)
-          nodes = dump()
-          for a in nodes:
-              t = (a.get("text") or a.get("content-desc") or "").strip()
-              if t:
-                  print("NODE", clean(t), a.get("class"), a.get("bounds"))
-          # Tap spinner (country selector) center first
-          for a in nodes:
-              if a.get("class","").endswith("Spinner"):
-                  c = center(a.get("bounds")); print("tap spinner", c)
-                  sh("adb", "shell", "input", "tap", str(c[0]), str(c[1])); time.sleep(4); break
-          log_screen("after spinner tap")
-          c, v = find([r"Country code for"])
-          if c:
-              print("tap dial code field", c)
-              sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
-              time.sleep(3)
-              sh("adb", "shell", "input", "keyevent", "KEYCODE_MOVE_END")
-              for _ in range(3):
-                  sh("adb", "shell", "input", "keyevent", "KEYCODE_DEL")
-                  time.sleep(1)
-              for d in country_code:
-                  sh("adb", "shell", "input", "keyevent", f"KEYCODE_{d}")
-                  time.sleep(1)
-              time.sleep(3)
-          log_screen("after dial code keyevents")
-          c, v = find([rf"^{country_name}$"])
-          if not c:
-              # long-press country row
-              c2, v2 = find([r"^United States$"])
-              if c2:
-                  sh("adb", "shell", "input", "swipe", str(c2[0]), str(c2[1]), str(c2[0]), str(c2[1]), "300")
-                  time.sleep(4)
+          # Country selector: original flow that worked for UAE in run #1
+          if not tap([r"United States", r"Choose a country", r"Select.*country"], "country selector", wait=20):
+              fail("Country selector not found", "fail-country.png")
+          time.sleep(3)
           log_screen("country list")
           c, v = find([r"Search"])
           if c:
-              tap_frac(0.5, 0.08, "country search box")
+              sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
               time.sleep(2)
               sh("adb", "shell", "input", "text", country_name.replace(" ", "%20"))
               time.sleep(4)
-          if not tap([rf"^{country_name}$"], "select country", wait=15):
-              # first search result row below search box
-              tap_frac(0.5, 0.18, "first country result")
-              time.sleep(3)
+          if not tap([rf"^{country_name}$"], "select country", wait=20):
+              fail(f"{country_name} not found in country list", "fail-country-select.png")
+          time.sleep(3)
           log_screen("phone entry country selected")
-          c, v = find([rf"^{country_name}$"])
-          if not c:
-              fail(f"{country_name} not selected", "fail-country-select.png")
 
           # Tap phone number field (hint or empty EditText) and type national number
           nodes = dump()
