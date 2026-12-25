@@ -262,38 +262,38 @@ jobs:
               break
           log_screen("phone entry")
 
-          # Set country by editing the dial-code field directly (+1 -> code)
-          nodes = dump()
-          edits = [a for a in nodes if a.get("class", "").endswith("EditText")]
-          if len(edits) >= 2:
-              c = center(edits[0].get("bounds"))
-              sh("adb", "shell", "input", "tap", str(c[0]), str(c[1]))
-              time.sleep(2)
-              sh("adb", "shell", "input", "keyevent", "KEYCODE_MOVE_END")
-              for _ in range(4):
-                  sh("adb", "shell", "input", "keyevent", "KEYCODE_DEL")
-              sh("adb", "shell", "input", "text", country_code)
+          # Screen size for proportional taps (uiautomator bounds may not match)
+          r = sh("adb", "shell", "wm", "size")
+          print("wm size:", r.stdout.strip())
+          msize = re.search(r"(\d+)x(\d+)", r.stdout)
+          W, H = (int(msize.group(1)), int(msize.group(2))) if msize else (1080, 2400)
+          def tap_frac(fx, fy, label):
+              x, y = int(W * fx), int(H * fy)
+              print(f"tap_frac [{label}] -> {x},{y} of {W}x{H}")
+              sh("adb", "shell", "input", "tap", str(x), str(y))
               time.sleep(3)
-          log_screen("after dial code edit")
+          # Tap country row (United States with dropdown arrow)
+          for attempt in range(3):
+              tap_frac(0.5, 0.273, "country row")
+              c, v = find([r"Search", rf"^{country_name}$", r"Afghanistan"])
+              if c:
+                  break
+              time.sleep(2)
+          log_screen("country list")
+          c, v = find([r"Search"])
+          if c:
+              tap_frac(0.5, 0.08, "country search box")
+              time.sleep(2)
+              sh("adb", "shell", "input", "text", country_name.replace(" ", "%20"))
+              time.sleep(4)
+          if not tap([rf"^{country_name}$"], "select country", wait=15):
+              # first search result row below search box
+              tap_frac(0.5, 0.18, "first country result")
+              time.sleep(3)
+          log_screen("phone entry country selected")
           c, v = find([rf"^{country_name}$"])
           if not c:
-              # Fallback: country selector list with retries
-              for attempt in range(3):
-                  if tap([r"United States", r"Choose a country", r"Select.*country"], "country selector", wait=10):
-                      time.sleep(4)
-                      c2, v2 = find([r"Search"])
-                      if c2:
-                          sh("adb", "shell", "input", "tap", str(c2[0]), str(c2[1]))
-                          time.sleep(2)
-                          sh("adb", "shell", "input", "text", country_name.replace(" ", "%20"))
-                          time.sleep(4)
-                      if tap([rf"^{country_name}$"], "select country", wait=10):
-                          break
-                  time.sleep(2)
-              else:
-                  fail(f"{country_name} not found in country list", "fail-country-select.png")
-          time.sleep(3)
-          log_screen("phone entry country selected")
+              fail(f"{country_name} not selected", "fail-country-select.png")
 
           # Tap phone number field (hint or empty EditText) and type national number
           nodes = dump()
