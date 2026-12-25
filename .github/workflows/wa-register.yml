@@ -273,6 +273,8 @@ jobs:
               sh("adb", "shell", "input", "tap", str(x), str(y))
               time.sleep(3)
           # Country selector: original flow that worked for UAE in run #1
+          sh("adb", "shell", "input", "keyevent", "KEYCODE_BACK")
+          time.sleep(2)
           if not tap([r"United States", r"Choose a country", r"Select.*country"], "country selector", wait=20):
               fail("Country selector not found", "fail-country.png")
           time.sleep(3)
